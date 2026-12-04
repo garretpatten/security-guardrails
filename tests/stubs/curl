@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Fake curl. Records its arguments.
+#   CURL_STUB_MODE      success (default): write $CURL_STUB_BODY (or
+#                       "stub body") to the -o file; fail: exit 22 like
+#                       curl --fail on a 404
+#   CURL_STUB_FAIL_REGEX  when set, a URL matching this extended regex
+#                       fails (exit 22) even in success mode, so one
+#                       call can fail and the next succeed
+# shellcheck source=_record
+source "$(dirname "$0")/_record"
+
+output=""
+url=""
+prev=""
+for arg in "$@"; do
+	if [[ "${prev}" == "-o" ]]; then
+		output="${arg}"
+		prev=""
+		continue
+	fi
+	case "${arg}" in
+	-*) ;;
+	*) url="${arg}" ;;
+	esac
+	prev="${arg}"
+done
+
+case "${CURL_STUB_MODE:-success}" in
+success)
+	if [[ -n "${CURL_STUB_FAIL_REGEX:-}" ]] &&
+		[[ "${url}" =~ ${CURL_STUB_FAIL_REGEX} ]]; then
+		echo "curl: (22) The requested URL returned error: 404" >&2
+		exit 22
+	fi
+	if [[ -n "${output}" ]]; then
+		printf '%s\n' "${CURL_STUB_BODY:-stub body}" >"${output}"
+	fi
+	;;
+fail)
+	echo "curl: (22) The requested URL returned error: 404" >&2
+	exit 22
+	;;
+*)
+	echo "curl stub: unknown CURL_STUB_MODE '${CURL_STUB_MODE}'" >&2
+	exit 2
+	;;
+esac

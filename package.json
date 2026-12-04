@@ -3,10 +3,12 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "npm run format:check && npm run lint:md && npm run lint:yaml && npm run lint:workflows",
-    "lint:md": "markdownlint-cli2 \"**/*.md\" \"#node_modules\"",
+    "lint": "npm run format:check && npm run lint:md && npm run lint:yaml && npm run lint:workflows && npm run lint:shell",
+    "lint:md": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#.tools\"",
+    "lint:shell": "shellcheck .github/scripts/*.sh scripts/*.sh && find tests -type f \\( -name '*.bats' -o -name '*.bash' -o -name '*.sh' -o -path 'tests/stubs/*' \\) -print0 | xargs -0 shellcheck -x",
     "lint:yaml": "yamllint .github .yamllint .markdownlint.yaml",
-    "lint:workflows": "actionlint"
+    "lint:workflows": "actionlint",
+    "test:shell": "PATH=\"$PWD/.tools/bats/bin:$PATH\" BATS_LIB_PATH=\"$PWD/.tools${BATS_LIB_PATH:+:$BATS_LIB_PATH}\" bats --recursive tests"
   },
   "devDependencies": {
     "markdownlint-cli2": "^0.24.0",

@@ -122,6 +122,9 @@ dist
 # Stores VSCode versions used for testing VSCode extensions
 .vscode-test
 
+# Local bats-core install (untracked; scripts/install-bats.sh).
+.tools/
+
 # yarn v2
 .yarn/cache
 .yarn/unplugged

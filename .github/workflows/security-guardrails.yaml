@@ -54,6 +54,9 @@ jobs:
     if: >-
       github.actor != 'dependabot[bot]'
       && inputs.opengrep_run == true
+    env:
+      # yamllint disable-line rule:line-length
+      SG_SCRIPTS: ${{ github.workspace }}/.sg-tooling/.github/scripts
 
     steps:
       - name: 'Checkout code'
@@ -61,6 +64,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # Helpers live in this repository, not in the caller checkout.
+      - name: 'Checkout security-guardrails tooling'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sg-tooling
+          persist-credentials: false
+          sparse-checkout: .github/scripts
 
       - name: 'Preflight: validate trigger and resolve diff base'
         id: preflight
@@ -70,27 +84,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if [ "${EVENT_NAME}" != 'pull_request' ]; then
-            echo "::error::This workflow requires a pull_request event" \
-              "(got '${EVENT_NAME}'); unsupported events fail loudly" \
-              "instead of silently passing. See the caller contract in" \
-              "the security-guardrails README."
-            exit 1
-          fi
-          base="${PR_BASE_SHA}"
-          if [ -z "${base}" ] \
-            || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            base="origin/${BASE_REF}"
-          fi
-          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "::error::Unable to resolve the pull request diff base" \
-              "(tried '${PR_BASE_SHA}' then 'origin/${BASE_REF}');" \
-              "aborting instead of silently skipping the scan."
-            exit 1
-          fi
-          sha="$(git rev-parse --verify "${base}^{commit}")"
-          echo "base_sha=${sha}" >> "${GITHUB_OUTPUT}"
-          echo "Diff base resolved to ${sha}"
+          # shellcheck source=.github/scripts/sg-resolve-base.sh
+          source "${SG_SCRIPTS}/sg-resolve-base.sh"
+          sg_require_pull_request
+          sg_resolve_base
 
       - name: 'Check for changed files'
         id: changes
@@ -98,17 +95,9 @@ jobs:
           BASE_SHA: ${{ steps.preflight.outputs.base_sha }}
         run: |
           set -euo pipefail
-          diff_file="${RUNNER_TEMP}/changed-files.z"
-          git diff --name-only --diff-filter=ACMRT -z \
-            "${BASE_SHA}...HEAD" > "${diff_file}"
-          mapfile -d '' -t changed_files < "${diff_file}"
-          if [ "${#changed_files[@]}" -eq 0 ]; then
-            echo "has_changes=false" >> "${GITHUB_OUTPUT}"
-            echo '::notice::No changed files to scan.'
-          else
-            echo "has_changes=true" >> "${GITHUB_OUTPUT}"
-            echo "Scanning ${#changed_files[@]} changed file(s)."
-          fi
+          # shellcheck source=.github/scripts/sg-changed-files.sh
+          source "${SG_SCRIPTS}/sg-changed-files.sh"
+          sg_changed_files
 
       - name: 'Install cosign'
         if: steps.changes.outputs.has_changes == 'true'
@@ -144,14 +133,11 @@ jobs:
 
       - name: 'Run OpenGrep'
         if: steps.changes.outputs.has_changes == 'true'
-        env:
-          BASE_SHA: ${{ steps.preflight.outputs.base_sha }}
         run: |
           set -euo pipefail
-          diff_file="${RUNNER_TEMP}/changed-files.z"
-          git diff --name-only --diff-filter=ACMRT -z \
-            "${BASE_SHA}...HEAD" > "${diff_file}"
-          mapfile -d '' -t changed_files < "${diff_file}"
+          # shellcheck source=.github/scripts/sg-changed-files.sh
+          source "${SG_SCRIPTS}/sg-changed-files.sh"
+          sg_load_changed_files
           opengrep scan \
             --config p/security-audit \
             --config p/owasp-top-ten \
@@ -179,6 +165,9 @@ jobs:
     if: >-
       github.actor != 'dependabot[bot]'
       && inputs.trufflehog_run == true
+    env:
+      # yamllint disable-line rule:line-length
+      SG_SCRIPTS: ${{ github.workspace }}/.sg-tooling/.github/scripts
 
     steps:
       - name: 'Checkout code'
@@ -186,6 +175,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # Helpers live in this repository, not in the caller checkout.
+      - name: 'Checkout security-guardrails tooling'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sg-tooling
+          persist-credentials: false
+          sparse-checkout: .github/scripts
 
       - name: 'Preflight: validate trigger and resolve diff base'
         id: preflight
@@ -195,27 +195,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if [ "${EVENT_NAME}" != 'pull_request' ]; then
-            echo "::error::This workflow requires a pull_request event" \
-              "(got '${EVENT_NAME}'); unsupported events fail loudly" \
-              "instead of silently passing. See the caller contract in" \
-              "the security-guardrails README."
-            exit 1
-          fi
-          base="${PR_BASE_SHA}"
-          if [ -z "${base}" ] \
-            || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            base="origin/${BASE_REF}"
-          fi
-          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "::error::Unable to resolve the pull request diff base" \
-              "(tried '${PR_BASE_SHA}' then 'origin/${BASE_REF}');" \
-              "aborting instead of silently skipping the scan."
-            exit 1
-          fi
-          sha="$(git rev-parse --verify "${base}^{commit}")"
-          echo "base_sha=${sha}" >> "${GITHUB_OUTPUT}"
-          echo "Diff base resolved to ${sha}"
+          # shellcheck source=.github/scripts/sg-resolve-base.sh
+          source "${SG_SCRIPTS}/sg-resolve-base.sh"
+          sg_require_pull_request
+          sg_resolve_base
 
       - name: 'Check for changed files'
         id: changes
@@ -223,47 +206,19 @@ jobs:
           BASE_SHA: ${{ steps.preflight.outputs.base_sha }}
         run: |
           set -euo pipefail
-          diff_file="${RUNNER_TEMP}/changed-files.z"
-          git diff --name-only --diff-filter=ACMRT -z \
-            "${BASE_SHA}...HEAD" > "${diff_file}"
-          mapfile -d '' -t changed_files < "${diff_file}"
-          if [ "${#changed_files[@]}" -eq 0 ]; then
-            echo "has_changes=false" >> "${GITHUB_OUTPUT}"
-            echo '::notice::No changed files to scan.'
-          else
-            echo "has_changes=true" >> "${GITHUB_OUTPUT}"
-            echo "Scanning ${#changed_files[@]} changed file(s)."
-          fi
+          # shellcheck source=.github/scripts/sg-changed-files.sh
+          source "${SG_SCRIPTS}/sg-changed-files.sh"
+          sg_changed_files
 
       - name: 'Resolve TruffleHog ignore file'
-        run: |
-          set -euo pipefail
-          if [ -f .truffleignore ]; then
-            echo 'Using consumer .truffleignore.'
-            exit 0
-          fi
-          base_url='https://raw.githubusercontent.com'
-          fallback_repo='garretpatten/security-guardrails'
-          path='.truffleignore'
-          tmp="$(mktemp)"
-          url="${base_url}/${WORKFLOW_REPO}/${WORKFLOW_SHA}/${path}"
-          fallback_url="${base_url}/${fallback_repo}/master/${path}"
-          if curl -fsSL "${url}" -o "${tmp}"; then
-            mv "${tmp}" "${path}"
-            echo "Fetched default ${path} from" \
-              "${WORKFLOW_REPO}@${WORKFLOW_SHA}."
-          elif curl -fsSL "${fallback_url}" -o "${tmp}"; then
-            mv "${tmp}" "${path}"
-            echo "::notice::Fetched default ${path} from" \
-              "${fallback_repo}@master (mutable fallback, last resort)."
-          else
-            echo "::error::No ${path} in the consumer repository and the" \
-              "security-guardrails default could not be fetched."
-            exit 1
-          fi
         env:
           WORKFLOW_REPO: ${{ job.workflow_repository }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=.github/scripts/sg-resolve-config.sh
+          source "${SG_SCRIPTS}/sg-resolve-config.sh"
+          sg_resolve_config '.truffleignore'
 
       - name: 'Run TruffleHog'
         if: steps.changes.outputs.has_changes == 'true'
@@ -290,17 +245,9 @@ jobs:
             > trufflehog-results.sarif
           rc=$?
           set -e
-          if [ "${rc}" -eq 183 ]; then
-            echo '::error::TruffleHog found verified secret(s). Rotate the' \
-              'exposed credentials immediately; findings are detailed in' \
-              'the trufflehog-results-sarif artifact.'
-            exit 1
-          fi
-          if [ "${rc}" -ne 0 ]; then
-            echo "::error::TruffleHog scan failed with exit code ${rc}."
-            exit 1
-          fi
-          echo 'TruffleHog found no verified secrets.'
+          # shellcheck source=.github/scripts/sg-classify-trufflehog-rc.sh
+          source "${SG_SCRIPTS}/sg-classify-trufflehog-rc.sh"
+          sg_classify_trufflehog_rc "${rc}"
 
       - name: 'Upload TruffleHog SARIF'
         if: >-
@@ -321,24 +268,34 @@ jobs:
     if: >-
       github.actor != 'dependabot[bot]'
       && inputs.supply_chain_run == true
+    env:
+      # yamllint disable-line rule:line-length
+      SG_SCRIPTS: ${{ github.workspace }}/.sg-tooling/.github/scripts
 
     steps:
       - name: 'Checkout code'
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Helpers live in this repository, not in the caller checkout.
+      - name: 'Checkout security-guardrails tooling'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .sg-tooling
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - name: 'Preflight: validate trigger'
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [ "${EVENT_NAME}" != 'pull_request' ]; then
-            echo "::error::This workflow requires a pull_request event" \
-              "(got '${EVENT_NAME}'); unsupported events fail loudly" \
-              "instead of silently passing. See the caller contract in" \
-              "the security-guardrails README."
-            exit 1
-          fi
+          # shellcheck source=.github/scripts/sg-resolve-base.sh
+          source "${SG_SCRIPTS}/sg-resolve-base.sh"
+          sg_require_pull_request
 
       - name: 'Resolve dependency review config'
         env:
@@ -346,30 +303,9 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
-          path='.github/dependency-review-config.yml'
-          if [ -f "${path}" ]; then
-            echo "Using consumer ${path}."
-            exit 0
-          fi
-          base_url='https://raw.githubusercontent.com'
-          fallback_repo='garretpatten/security-guardrails'
-          tmp="$(mktemp)"
-          url="${base_url}/${WORKFLOW_REPO}/${WORKFLOW_SHA}/${path}"
-          fallback_url="${base_url}/${fallback_repo}/master/${path}"
-          mkdir -p .github
-          if curl -fsSL "${url}" -o "${tmp}"; then
-            mv "${tmp}" "${path}"
-            echo "Fetched default ${path} from" \
-              "${WORKFLOW_REPO}@${WORKFLOW_SHA}."
-          elif curl -fsSL "${fallback_url}" -o "${tmp}"; then
-            mv "${tmp}" "${path}"
-            echo "::notice::Fetched default ${path} from" \
-              "${fallback_repo}@master (mutable fallback, last resort)."
-          else
-            echo "::error::No ${path} in the consumer repository and the" \
-              "security-guardrails default could not be fetched."
-            exit 1
-          fi
+          # shellcheck source=.github/scripts/sg-resolve-config.sh
+          source "${SG_SCRIPTS}/sg-resolve-config.sh"
+          sg_resolve_config '.github/dependency-review-config.yml'
 
       - name: 'Dependency review'
         # yamllint disable-line rule:line-length
@@ -384,30 +320,9 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
-          path='.trivyignore'
-          if [ -f "${path}" ]; then
-            echo "Using consumer ${path}."
-          else
-            base_url='https://raw.githubusercontent.com'
-            fallback_repo='garretpatten/security-guardrails'
-            tmp="$(mktemp)"
-            url="${base_url}/${WORKFLOW_REPO}/${WORKFLOW_SHA}/${path}"
-            fallback_url="${base_url}/${fallback_repo}/master/${path}"
-            if curl -fsSL "${url}" -o "${tmp}"; then
-              mv "${tmp}" "${path}"
-              echo "Fetched default ${path} from" \
-                "${WORKFLOW_REPO}@${WORKFLOW_SHA}."
-            elif curl -fsSL "${fallback_url}" -o "${tmp}"; then
-              mv "${tmp}" "${path}"
-              echo "::notice::Fetched default ${path} from" \
-                "${fallback_repo}@master (mutable fallback, last resort)."
-            else
-              echo "::error::No ${path} in the consumer repository and" \
-                "the security-guardrails default could not be fetched."
-              exit 1
-            fi
-          fi
-          echo "path=${path}" >> "${GITHUB_OUTPUT}"
+          # shellcheck source=.github/scripts/sg-resolve-config.sh
+          source "${SG_SCRIPTS}/sg-resolve-config.sh"
+          sg_resolve_config '.trivyignore'
 
       - name: 'Scan vulnerabilities (Trivy)'
         # yamllint disable-line rule:line-length
