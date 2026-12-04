@@ -35,14 +35,17 @@ metadata, CI and quality, and exceptions.
 
 ## Repository layout
 
-| Path                                         | Purpose                                                     |
-| -------------------------------------------- | ----------------------------------------------------------- |
-| `.github/workflows/security-guardrails.yaml` | Reusable workflow consumed by other repos                   |
-| `.github/workflows/test-workflow.yaml`       | Self-test on PRs (calls reusable workflow)                  |
-| `.github/workflows/quality-checks.yaml`      | Calls `garretpatten/quality-checks` (see linters below)     |
-| `.github/actionlint.yaml`                    | actionlint config (e.g., suppressing known false positives) |
-| `docs/assets/`                               | Branding (shield mark SVG)                                  |
-| `.trivyignore`                               | Example path exclusions for Trivy (consumers copy/adapt)    |
+| Path                                         | Purpose                                                        |
+| -------------------------------------------- | -------------------------------------------------------------- |
+| `.github/workflows/security-guardrails.yaml` | Reusable workflow consumed by other repos                      |
+| `.github/workflows/test-workflow.yaml`       | Self-test on PRs (calls reusable workflow + bats unit tests)   |
+| `.github/workflows/quality-checks.yaml`      | Calls `garretpatten/quality-checks` (see linters below)        |
+| `.github/scripts/`                           | Sourced `sg-*` workflow helpers (config resolvers, preflight)  |
+| `.github/actionlint.yaml`                    | actionlint config (e.g., suppressing known false positives)    |
+| `scripts/install-bats.sh`                    | Local bats-core + helper library install (untracked `.tools/`) |
+| `tests/`                                     | bats unit tests for the `sg-*` helpers and workflow wiring     |
+| `docs/assets/`                               | Branding (shield mark SVG)                                     |
+| `.trivyignore`                               | Example path exclusions for Trivy (consumers copy/adapt)       |
 
 ## Workflow conventions
 
@@ -61,15 +64,23 @@ metadata, CI and quality, and exceptions.
    scan jobs.
 6. **Line length**: `.yamllint` max 80 columns; use `# yamllint disable-line`
    sparingly for unpinnable long SHAs.
+7. **Workflow shell logic** lives in sourced `.github/scripts/sg-*.sh`
+   helpers (mirrors `quality-checks`' `QC_SCRIPTS` pattern), fetched in
+   consumers via the `Checkout security-guardrails tooling` step at
+   `job.workflow_sha`. Workflow steps are thin wrappers: `source`
+   a helper, call its function. Every helper change needs a bats test
+   in `tests/github-scripts/`; `tests/workflows/reusable-helper-path.bats`
+   guards the workflow↔script wiring.
 
 ## Making changes
 
-| Task                      | Edit                                                             |
-| ------------------------- | ---------------------------------------------------------------- |
-| Scanner behavior / inputs | `.github/workflows/security-guardrails.yaml` + README            |
-| Self-test wiring          | `.github/workflows/test-workflow.yaml`                           |
-| Docs / community files    | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, …                 |
-| Consumer path exclusions  | Document `.truffleignore` / `.trivyignore`; update examples here |
+| Task                      | Edit                                                               |
+| ------------------------- | ------------------------------------------------------------------ |
+| Scanner behavior / inputs | `.github/workflows/security-guardrails.yaml` + README              |
+| Workflow shell logic      | `.github/scripts/sg-*.sh` + a bats test in `tests/github-scripts/` |
+| Self-test wiring          | `.github/workflows/test-workflow.yaml`                             |
+| Docs / community files    | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, …                   |
+| Consumer path exclusions  | Document `.truffleignore` / `.trivyignore`; update examples here   |
 
 Do not commit unless the user asks.
 
@@ -79,18 +90,21 @@ Run **all** checks that match what you changed before finalizing. CI’s
 **Quality Checks** workflow (`.github/workflows/quality-checks.yaml`) delegates
 to `garretpatten/quality-checks` and runs these tools on pull requests:
 
-| CI linter    | Local equivalent (this repo)                        |
-| ------------ | --------------------------------------------------- |
-| actionlint   | `npm run lint:workflows` / `actionlint`             |
-| eslint       | _(no JS sources — skipped locally)_                 |
-| hadolint     | _(no Dockerfiles — skipped locally)_                |
-| jq           | _(no `.json` scripts — skipped locally)_            |
-| markdownlint | `npm run lint:md`                                   |
-| prettier     | `npm run format:check`                              |
-| ruff         | _(no Python — skipped locally)_                     |
-| shellcheck   | Covered by **actionlint** on workflow `run:` blocks |
-| taplo        | _(no TOML — skipped locally)_                       |
-| yamllint     | `npm run lint:yaml`                                 |
+| CI linter    | Local equivalent (this repo)                                   |
+| ------------ | -------------------------------------------------------------- |
+| actionlint   | `npm run lint:workflows` / `actionlint`                        |
+| eslint       | _(no JS sources — skipped locally)_                            |
+| hadolint     | _(no Dockerfiles — skipped locally)_                           |
+| jq           | _(no `.json` scripts — skipped locally)_                       |
+| markdownlint | `npm run lint:md`                                              |
+| prettier     | `npm run format:check`                                         |
+| ruff         | _(no Python — skipped locally)_                                |
+| shellcheck   | `npm run lint:shell` (also covers actionlint on `run:` blocks) |
+| taplo        | _(no TOML — skipped locally)_                                  |
+| yamllint     | `npm run lint:yaml`                                            |
+
+**Unit tests** (`.github/scripts/` helpers + workflow wiring) run on PRs via
+the **Unit Tests (bats)** job and locally via **`npm run test:shell`**.
 
 **Default before you finish:**
 
@@ -98,6 +112,8 @@ to `garretpatten/quality-checks` and runs these tools on pull requests:
 npm install
 
 npm run lint
+
+npm run test:shell
 ```
 
 Or step by step:
@@ -107,14 +123,19 @@ npx prettier --check .
 npx markdownlint-cli2 "**/*.md" "#node_modules"
 yamllint .github .yamllint .markdownlint.yaml
 actionlint
+shellcheck .github/scripts/*.sh scripts/*.sh
+npm run lint:shell
+npm run test:shell
 ```
 
 Install tools locally if missing:
 
-| Tool           | Example install           |
-| -------------- | ------------------------- |
-| **actionlint** | `brew install actionlint` |
-| **yamllint**   | `pip install yamllint`    |
+| Tool           | Example install                                        |
+| -------------- | ------------------------------------------------------ |
+| **actionlint** | `brew install actionlint`                              |
+| **bats**       | `./scripts/install-bats.sh` (into untracked `.tools/`) |
+| **shellcheck** | `apt install shellcheck`                               |
+| **yamllint**   | `pip install yamllint`                                 |
 
 Local runs should pass before you finalize — especially **yamllint** on all
 `.github/` YAML (workflows, **`ISSUE_TEMPLATE`**, **`dependabot.yaml`**, not
@@ -123,6 +144,7 @@ just `workflows/*.yaml`).
 | If you edited                                                                                                                    | Run                                                                    |
 | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Any `*.md`                                                                                                                       | `npm run lint:md` and `npm run format:check` when layout/prose changed |
+| `.github/scripts/sg-*.sh` or `tests/`                                                                                            | `npm run lint:shell` and `npm run test:shell`                          |
 | Workflows, **`ISSUE_TEMPLATE`**, **`dependabot.yaml`**, **`.yamllint`**, **`.markdownlint.yaml`**, **`.github/actionlint.yaml`** | `npm run lint:yaml` and `npm run lint:workflows`                       |
 | `package.json` / lockfile                                                                                                        | Full `npm run lint`                                                    |
 
